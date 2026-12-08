@@ -43,25 +43,33 @@
 // This page only logs in and loads: the start page itself comes live from the Mac
 // (/portal/app, see portal/live.py), encrypted with the key from your password.
 // AES-GCM means only someone holding that key (the Mac) can make a page this will run.
-const SEALED = {"salt": "m5uvUZ1FBEoA/ZySkGUQWg==", "iv": "cBCK6mtWmWwjfqXT", "ct": "WpZxy51ti9pQibjVfwfjg3PcDn/tu20eZQkZI8SeHE+WmaDk6dmCIHTqAAibmsQ5o1tRNL3aiYWoWdsro8/+Ct2h3hrikFBFZF95ftKaMOQudr1WMJ0rZ4vGGQQJJSQWlK0Ug+g/jog9iuPUBvO6LavYMm9TcLOW0WVhFx6Wpw==", "iter": 600000};   // {salt, iv, ct, iter}: inside is {api, chat}
+const SEALED = {"salt": "5C/U7cWJpywOjluC4+7bzA==", "iv": "cbGBYBSNqvUt063A", "ct": "pVnSRZywmUNVIxA880ygD+KDWwNedVvYFq9Or5BENHPCQJGcICD0GwDg60OeoVD4T8lwh/9HHH4uUPUPtul82t2f0NPsJENixowC2XAep+d1/DmV3GlXqtXPgTIthW0NFYL+K8wzxQagZok6YfBXyIEEnj9VD/vuzdTnMAM80Q==", "iter": 600000};   // {salt, iv, ct, iter}: inside is {api, chat}
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const tag = SEALED.salt.slice(0, 8);             // a rebuilt page (new salt) forgets old keys and copies
 const KEY = "portal-key-" + tag, COPY = "portal-copy-" + tag;
 const dec = async (key, box) => new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(box.iv) }, key, b64(box.ct)));
 
+// Pages: #patrol etc. (the Mac decides which exist); no hash = the start page.
+const page = () => (location.hash.slice(1).match(/^[a-z]+$/) || ["home"])[0];
+let opened = null;
+window.addEventListener("hashchange", () => { if (opened) { window.scrollTo(0, 0); open(opened); } });
+
 async function open(key) {
+  opened = key;
+  const p = page(), copyKey = COPY + "-" + p;
+  document.getElementById("app").hidden = true;
   const conf = JSON.parse(await dec(key, SEALED));   // throws if the password is wrong
   document.getElementById("login").hidden = true;
   const wait = document.getElementById("wait"); wait.hidden = false;
   let box = null, offline = false, savedAt = null;
   try {
     const ctl = new AbortController(); setTimeout(() => ctl.abort(), 8000);
-    const r = await fetch(conf.api + "/portal/app", { cache: "no-store", signal: ctl.signal });
+    const r = await fetch(conf.api + "/portal/app?page=" + p, { cache: "no-store", signal: ctl.signal });
     box = await r.json();
     if (!box.ct) throw 0;
-    localStorage.setItem(COPY, JSON.stringify({ box, t: new Date().toISOString() }));   // still encrypted
+    localStorage.setItem(copyKey, JSON.stringify({ box, t: new Date().toISOString() }));   // still encrypted
   } catch {
-    const copy = JSON.parse(localStorage.getItem(COPY) || "null");
+    const copy = JSON.parse(localStorage.getItem(copyKey) || "null");
     offline = true;
     if (copy) { box = copy.box; savedAt = copy.t; }
   }
@@ -76,7 +84,7 @@ async function open(key) {
   }
   const bundle = JSON.parse(await dec(key, box));
   app.innerHTML = bundle.html;
-  new Function("app", "data", "ctx", bundle.js)(app, bundle.data, { offline, savedAt, logout });
+  new Function("app", "data", "ctx", bundle.js)(app, bundle.data, { offline, savedAt, logout, page: p });
 }
 async function derive(pw) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
